@@ -42,10 +42,10 @@
     },
     "error": {
       "invalid_auth": "Ongeldige API-sleutel - controleer en probeer opnieuw",
-      "invalid_api_key": "Ongeldige API-sleutel",
       "cannot_connect": "Kan geen verbinding maken met MinderGas API",
       "required": "Dit veld is verplicht wanneer upload van meterstand is ingeschakeld",
-      "time_out_of_window": "Tijd moet tussen 00:05 en 01:00 liggen"
+      "time_out_of_window": "Tijd moet tussen 00:05 en 01:00 liggen",
+      "payment_required": "De toegang tot de MinderGas API is verlopen. Verleng deze op de MinderGas-website en probeer opnieuw."
     },
     "abort": {
       "already_configured": "MinderGas is al geconfigureerd"
@@ -61,16 +61,22 @@
           "post_time": "Tijd voor upload meterstand (HH:MM)",
           "randomize_post_time": "Gebruik willekeurig moment binnen uploadvenster",
           "update_stats": "Update verbruiksstatistieken",
-          "update_time": "Tijd voor update statistieken (HH:MM)"
+          "update_time": "Tijd voor update statistieken (HH:MM)",
+          "post_meter_entity_id": "Sensor-entiteit voor meterstand"
         },
         "data_description": {
           "post_meter_reading": "Schakel automatische dagelijkse uploads van meterstanden in",
           "post_time": "Dagelijks moment voor upload van de meterstand (moet tussen 00:05 en 01:00 liggen)",
           "randomize_post_time": "Indien ingeschakeld, wordt elke dag een willekeurig moment tussen 00:05 en 01:00 gekozen",
           "update_stats": "Schakel automatische updates van jaarlijks verbruik, prognoses en graaddagstatistieken in",
-          "update_time": "Dagelijks moment voor het ophalen van de nieuwste statistieken (moet na de meterstandupload plaatsvinden)"
+          "update_time": "Dagelijks moment voor het ophalen van de nieuwste statistieken (moet na de meterstandupload plaatsvinden)",
+          "post_meter_entity_id": "De sensor met uw totale gasmeterstand in m³"
         }
       }
+    },
+    "error": {
+      "required": "Dit veld is verplicht wanneer upload van meterstand is ingeschakeld",
+      "time_out_of_window": "Tijd moet tussen 00:05 en 01:00 liggen"
     }
   }
 }

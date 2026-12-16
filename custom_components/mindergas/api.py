@@ -1,7 +1,9 @@
 """MinderGas API client."""
+from __future__ import annotations
+
+import asyncio
 import logging
-from datetime import datetime
-from typing import Optional
+from typing import Any
 
 import aiohttp
 
@@ -16,29 +18,42 @@ from .const import (
 
 _LOGGER = logging.getLogger(__name__)
 
+REQUEST_TIMEOUT = aiohttp.ClientTimeout(total=30)
+
+
+class MinderGasError(Exception):
+    """Base error for the MinderGas API."""
+
+
+class MinderGasConnectionError(MinderGasError):
+    """MinderGas could not be reached or answered unexpectedly."""
+
+
+class MinderGasAuthError(MinderGasError):
+    """The API key was rejected (HTTP 401)."""
+
+
+class MinderGasPaymentRequiredError(MinderGasError):
+    """API access has expired and must be paid for (HTTP 402)."""
+
+
+class MinderGasRateLimitError(MinderGasError):
+    """API access is blocked because of too many requests (HTTP 403)."""
+
+
+class MinderGasValidationError(MinderGasError):
+    """MinderGas rejected the submitted data (HTTP 422)."""
+
 
 class MinderGasAPI:
     """MinderGas API client."""
 
-    def __init__(self, api_key: str, session: Optional[aiohttp.ClientSession] = None):
-        """Initialize the API client."""
+    def __init__(self, api_key: str, session: aiohttp.ClientSession) -> None:
+        """Initialize the API client with Home Assistant's shared session."""
         self.api_key = api_key
         self.session = session
-        self._close_session = False
 
-    async def _get_session(self) -> aiohttp.ClientSession:
-        """Get or create aiohttp session."""
-        if self.session is None:
-            self.session = aiohttp.ClientSession()
-            self._close_session = True
-        return self.session
-
-    async def close(self) -> None:
-        """Close the aiohttp session."""
-        if self._close_session and self.session:
-            await self.session.close()
-
-    def _get_headers(self) -> dict:
+    def _get_headers(self) -> dict[str, str]:
         """Get required headers for API requests."""
         return {
             "Content-Type": "application/json",
@@ -47,163 +62,85 @@ class MinderGasAPI:
             "AUTH-TOKEN": self.api_key,
         }
 
-    async def post_meter_reading(self, date: str, reading: float) -> bool:
-        """
-        Post a meter reading to MinderGas.
+    async def _request(
+        self,
+        method: str,
+        endpoint: str,
+        *,
+        json: dict[str, Any] | None = None,
+        expected_status: int = 200,
+        none_on_404: bool = False,
+    ) -> Any:
+        """Send a request and turn every failure into a MinderGasError."""
+        url = f"{API_BASE_URL}{endpoint}"
+        try:
+            async with self.session.request(
+                method,
+                url,
+                json=json,
+                headers=self._get_headers(),
+                timeout=REQUEST_TIMEOUT,
+            ) as resp:
+                if resp.status == expected_status:
+                    if method == "GET":
+                        return await resp.json(content_type=None)
+                    return None
+                if resp.status == 404 and none_on_404:
+                    return None
+
+                text = await resp.text()
+                if resp.status == 401:
+                    raise MinderGasAuthError("Invalid API key")
+                if resp.status == 402:
+                    raise MinderGasPaymentRequiredError(
+                        "API access expired - payment required"
+                    )
+                if resp.status == 403:
+                    raise MinderGasRateLimitError(
+                        "API access blocked - too many requests"
+                    )
+                if resp.status == 422:
+                    raise MinderGasValidationError(
+                        f"MinderGas rejected the data: {text}"
+                    )
+                raise MinderGasConnectionError(
+                    f"Unexpected status {resp.status} from {endpoint}: {text}"
+                )
+        except (aiohttp.ClientError, asyncio.TimeoutError) as err:
+            raise MinderGasConnectionError(
+                f"Error communicating with MinderGas: {err}"
+            ) from err
+
+    async def post_meter_reading(self, date: str, reading: float) -> None:
+        """Post a meter reading to MinderGas.
 
         Args:
             date: Date in format YYYY-MM-DD or YYYY-MM-DDTHH:MM:SS
             reading: The meter reading value
 
-        Returns:
-            True if successful, False otherwise
+        Raises:
+            MinderGasError: if the reading was not accepted.
         """
-        session = await self._get_session()
-        url = f"{API_BASE_URL}{ENDPOINT_POST_METER}"
-        data = {"date": date, "reading": reading}
+        await self._request(
+            "POST",
+            ENDPOINT_POST_METER,
+            json={"date": date, "reading": reading},
+            expected_status=201,
+        )
+        _LOGGER.debug("Posted meter reading %s for %s", reading, date)
 
-        try:
-            async with session.post(url, json=data, headers=self._get_headers()) as resp:
-                if resp.status == 201:
-                    _LOGGER.debug("Successfully posted meter reading: %s", reading)
-                    return True
-                elif resp.status == 401:
-                    _LOGGER.error("Invalid API key")
-                    return False
-                elif resp.status == 402:
-                    _LOGGER.error("Payment required - API access expired")
-                    return False
-                elif resp.status == 403:
-                    _LOGGER.error("API access blocked - too many requests")
-                    return False
-                elif resp.status == 422:
-                    text = await resp.text()
-                    _LOGGER.error("Validation error posting meter reading: %s", text)
-                    return False
-                else:
-                    _LOGGER.error(
-                        "Unexpected status %s posting meter reading: %s",
-                        resp.status,
-                        await resp.text(),
-                    )
-                    return False
-        except Exception as err:
-            _LOGGER.error("Error posting meter reading: %s", err)
-            return False
+    async def get_yearly_usage(self) -> dict | None:
+        """Get yearly usage data, or None if MinderGas has none yet."""
+        return await self._request(
+            "GET", ENDPOINT_GET_YEARLY_USAGE, none_on_404=True
+        )
 
-    async def get_yearly_usage(self) -> Optional[dict]:
-        """
-        Get yearly usage data.
+    async def get_yearly_forecast(self) -> dict | None:
+        """Get yearly forecast data, or None if there is not enough data yet."""
+        return await self._request("GET", ENDPOINT_GET_FORECAST, none_on_404=True)
 
-        Returns:
-            Dictionary with usage data or None if request failed
-        """
-        session = await self._get_session()
-        url = f"{API_BASE_URL}{ENDPOINT_GET_YEARLY_USAGE}"
-
-        try:
-            async with session.get(url, headers=self._get_headers()) as resp:
-                if resp.status == 200:
-                    data = await resp.json()
-                    _LOGGER.debug("Retrieved yearly usage data")
-                    return data
-                elif resp.status == 404:
-                    _LOGGER.debug("No usage data available yet")
-                    return None
-                elif resp.status == 401:
-                    _LOGGER.error("Invalid API key")
-                    raise ValueError("Invalid API key provided")
-                elif resp.status == 402:
-                    _LOGGER.error("Payment required - API access expired")
-                    raise ValueError("API access expired - payment required")
-                elif resp.status == 403:
-                    _LOGGER.error("API access blocked - too many requests")
-                    raise ValueError("API access blocked - too many requests")
-                else:
-                    _LOGGER.error(
-                        "Unexpected status %s getting yearly usage: %s",
-                        resp.status,
-                        await resp.text(),
-                    )
-                    return None
-        except Exception as err:
-            _LOGGER.error("Error getting yearly usage: %s", err)
-            return None
-
-    async def get_yearly_forecast(self) -> Optional[dict]:
-        """
-        Get yearly forecast data.
-
-        Returns:
-            Dictionary with forecast data or None if request failed
-        """
-        session = await self._get_session()
-        url = f"{API_BASE_URL}{ENDPOINT_GET_FORECAST}"
-
-        try:
-            async with session.get(url, headers=self._get_headers()) as resp:
-                if resp.status == 200:
-                    data = await resp.json()
-                    _LOGGER.debug("Retrieved yearly forecast data")
-                    return data
-                elif resp.status == 404:
-                    _LOGGER.debug("Not enough data to forecast yet")
-                    return None
-                elif resp.status == 401:
-                    _LOGGER.error("Invalid API key")
-                    return None
-                elif resp.status == 402:
-                    _LOGGER.error("Payment required - API access expired")
-                    return None
-                elif resp.status == 403:
-                    _LOGGER.error("API access blocked - too many requests")
-                    return None
-                else:
-                    _LOGGER.error(
-                        "Unexpected status %s getting yearly forecast: %s",
-                        resp.status,
-                        await resp.text(),
-                    )
-                    return None
-        except Exception as err:
-            _LOGGER.error("Error getting yearly forecast: %s", err)
-            return None
-
-    async def get_usage_per_degree_day(self) -> Optional[dict]:
-        """
-        Get usage per degree day data.
-
-        Returns:
-            Dictionary with usage per degree day or None if request failed
-        """
-        session = await self._get_session()
-        url = f"{API_BASE_URL}{ENDPOINT_GET_USAGE_PER_DEGREE_DAY}"
-
-        try:
-            async with session.get(url, headers=self._get_headers()) as resp:
-                if resp.status == 200:
-                    data = await resp.json()
-                    _LOGGER.debug("Retrieved usage per degree day data")
-                    return data
-                elif resp.status == 404:
-                    _LOGGER.debug("No usage per degree day data available yet")
-                    return None
-                elif resp.status == 401:
-                    _LOGGER.error("Invalid API key")
-                    return None
-                elif resp.status == 402:
-                    _LOGGER.error("Payment required - API access expired")
-                    return None
-                elif resp.status == 403:
-                    _LOGGER.error("API access blocked - too many requests")
-                    return None
-                else:
-                    _LOGGER.error(
-                        "Unexpected status %s getting usage per degree day: %s",
-                        resp.status,
-                        await resp.text(),
-                    )
-                    return None
-        except Exception as err:
-            _LOGGER.error("Error getting usage per degree day: %s", err)
-            return None
+    async def get_usage_per_degree_day(self) -> dict | None:
+        """Get usage per degree day, or None if there is no data yet."""
+        return await self._request(
+            "GET", ENDPOINT_GET_USAGE_PER_DEGREE_DAY, none_on_404=True
+        )

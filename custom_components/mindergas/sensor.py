@@ -11,11 +11,10 @@ from homeassistant.components.sensor import (
 from homeassistant.config_entries import ConfigEntry
 from homeassistant.const import UnitOfEnergy, UnitOfVolume
 from homeassistant.core import HomeAssistant, callback
-from homeassistant.helpers.entity import EntityCategory
+from homeassistant.helpers import entity_registry as er
 from homeassistant.helpers.entity_platform import AddEntitiesCallback
-from homeassistant.helpers.typing import StateType
 
-from .api import MinderGasAPI
+from . import EVENT_STATS_UPDATED, get_option
 from .const import DOMAIN, CONF_UPDATE_STATS
 
 _LOGGER = logging.getLogger(__name__)
@@ -35,11 +34,13 @@ async def async_setup_entry(
     async_add_entities: AddEntitiesCallback,
 ) -> None:
     """Set up sensor entities."""
-    
+
+    await _async_migrate_unique_ids(hass, config_entry)
+
     entities = []
-    
+
     # Add stats sensors if enabled
-    if config_entry.data.get(CONF_UPDATE_STATS):
+    if get_option(config_entry, CONF_UPDATE_STATS):
         entities.extend(
             [
                 # Yearly usage sensors
@@ -62,8 +63,28 @@ async def async_setup_entry(
     async_add_entities(entities)
 
 
+async def _async_migrate_unique_ids(
+    hass: HomeAssistant, config_entry: ConfigEntry
+) -> None:
+    """Prefix old fixed unique IDs with the entry ID.
+
+    Keeps the existing entity IDs (and so their history) when upgrading.
+    """
+    prefix = f"{config_entry.entry_id}_"
+
+    @callback
+    def _migrate(entity_entry: er.RegistryEntry) -> dict[str, Any] | None:
+        if entity_entry.unique_id.startswith(prefix):
+            return None
+        return {"new_unique_id": f"{prefix}{entity_entry.unique_id}"}
+
+    await er.async_migrate_entries(hass, config_entry.entry_id, _migrate)
+
+
 class MinderGasBaseSensor(SensorEntity):
     """Base class for MinderGas sensors."""
+
+    _unique_id_suffix: str
 
     def __init__(self, hass: HomeAssistant, config_entry: ConfigEntry):
         """Initialize the sensor."""
@@ -74,6 +95,7 @@ class MinderGasBaseSensor(SensorEntity):
         self._unsub_update = None
         # Use domain and unique_id for entity_id
         self._attr_has_entity_name = True
+        self._attr_unique_id = f"{config_entry.entry_id}_{self._unique_id_suffix}"
         self._attr_device_info = {
             "identifiers": {(DOMAIN, config_entry.entry_id)},
             "name": "MinderGas",
@@ -103,7 +125,7 @@ class MinderGasBaseSensor(SensorEntity):
                 self.async_write_ha_state()
         
         self._unsub_update = self.hass.bus.async_listen(
-            f"{DOMAIN}_stats_updated",
+            EVENT_STATS_UPDATED,
             handle_stats_update,
         )
         
@@ -124,7 +146,7 @@ class MinderGasBaseSensor(SensorEntity):
 class MinderGasYearlyUsagePeriodStartSensor(MinderGasBaseSensor):
     """Sensor for yearly usage period start date."""
 
-    _attr_unique_id = "mindergas_yearly_usage_period_start"
+    _unique_id_suffix = "mindergas_yearly_usage_period_start"
     _attr_name = "Yearly Usage Period Start"
     _attr_icon = "mdi:calendar-start"
     _attr_device_class = SensorDeviceClass.DATE
@@ -146,7 +168,7 @@ class MinderGasYearlyUsagePeriodStartSensor(MinderGasBaseSensor):
 class MinderGasYearlyUsagePeriodEndSensor(MinderGasBaseSensor):
     """Sensor for yearly usage period end date."""
 
-    _attr_unique_id = "mindergas_yearly_usage_period_end"
+    _unique_id_suffix = "mindergas_yearly_usage_period_end"
     _attr_name = "Yearly Usage Period End"
     _attr_icon = "mdi:calendar-end"
     _attr_device_class = SensorDeviceClass.DATE
@@ -168,7 +190,7 @@ class MinderGasYearlyUsagePeriodEndSensor(MinderGasBaseSensor):
 class MinderGasYearlyForecastPeriodStartSensor(MinderGasBaseSensor):
     """Sensor for yearly forecast period start date."""
 
-    _attr_unique_id = "mindergas_yearly_forecast_period_start"
+    _unique_id_suffix = "mindergas_yearly_forecast_period_start"
     _attr_name = "Yearly Forecast Period Start"
     _attr_icon = "mdi:calendar-start"
     _attr_device_class = SensorDeviceClass.DATE
@@ -190,7 +212,7 @@ class MinderGasYearlyForecastPeriodStartSensor(MinderGasBaseSensor):
 class MinderGasYearlyForecastPeriodEndSensor(MinderGasBaseSensor):
     """Sensor for yearly forecast period end date."""
 
-    _attr_unique_id = "mindergas_yearly_forecast_period_end"
+    _unique_id_suffix = "mindergas_yearly_forecast_period_end"
     _attr_name = "Yearly Forecast Period End"
     _attr_icon = "mdi:calendar-end"
     _attr_device_class = SensorDeviceClass.DATE
@@ -212,7 +234,7 @@ class MinderGasYearlyForecastPeriodEndSensor(MinderGasBaseSensor):
 class MinderGasYearlyHeatingUsageSensor(MinderGasBaseSensor):
     """Sensor for yearly heating usage."""
 
-    _attr_unique_id = "mindergas_yearly_heating_usage"
+    _unique_id_suffix = "mindergas_yearly_heating_usage"
     _attr_name = "Yearly Heating Usage"
     _attr_icon = "mdi:fire"
     _attr_state_class = SensorStateClass.TOTAL_INCREASING
@@ -245,8 +267,8 @@ class MinderGasYearlyHeatingUsageSensor(MinderGasBaseSensor):
 class MinderGasYearlyTotalUsageSensor(MinderGasBaseSensor):
     """Sensor for yearly total usage."""
 
-    _attr_unique_id = "mindergas_yearly_total_usage"
-    _attr_name = "MinderGas Yearly Total Usage"
+    _unique_id_suffix = "mindergas_yearly_total_usage"
+    _attr_name = "Yearly Total Usage"
     _attr_icon = "mdi:meter-gas"
     _attr_state_class = SensorStateClass.TOTAL_INCREASING
     _attr_device_class = SensorDeviceClass.VOLUME
@@ -278,7 +300,7 @@ class MinderGasYearlyTotalUsageSensor(MinderGasBaseSensor):
 class MinderGasYearlyHeatingForecastSensor(MinderGasBaseSensor):
     """Sensor for yearly heating forecast."""
 
-    _attr_unique_id = "mindergas_yearly_heating_forecast"
+    _unique_id_suffix = "mindergas_yearly_heating_forecast"
     _attr_name = "Yearly Heating Forecast"
     _attr_icon = "mdi:fire"
     _attr_state_class = SensorStateClass.MEASUREMENT
@@ -310,7 +332,7 @@ class MinderGasYearlyHeatingForecastSensor(MinderGasBaseSensor):
 class MinderGasYearlyTotalForecastSensor(MinderGasBaseSensor):
     """Sensor for yearly total forecast."""
 
-    _attr_unique_id = "mindergas_yearly_total_forecast"
+    _unique_id_suffix = "mindergas_yearly_total_forecast"
     _attr_name = "Yearly Total Forecast"
     _attr_icon = "mdi:meter-gas"
     _attr_state_class = SensorStateClass.MEASUREMENT
@@ -342,7 +364,7 @@ class MinderGasYearlyTotalForecastSensor(MinderGasBaseSensor):
 class MinderGasUsagePerDegreeDaySensor(MinderGasBaseSensor):
     """Sensor for usage per degree day."""
 
-    _attr_unique_id = "mindergas_usage_per_degree_day"
+    _unique_id_suffix = "mindergas_usage_per_degree_day"
     _attr_name = "Usage Per Degree Day"
     _attr_icon = "mdi:thermometer-lines"
     _attr_state_class = SensorStateClass.MEASUREMENT
