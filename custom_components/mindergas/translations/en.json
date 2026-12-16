@@ -42,10 +42,10 @@
     },
     "error": {
       "invalid_auth": "Invalid API key - please check and try again",
-      "invalid_api_key": "Invalid API key",
       "cannot_connect": "Failed to connect to MinderGas API",
       "required": "This field is required when meter reading upload is enabled",
-      "time_out_of_window": "Time must be between 00:05 and 01:00"
+      "time_out_of_window": "Time must be between 00:05 and 01:00",
+      "payment_required": "MinderGas API access has expired. Renew it on the MinderGas website and try again."
     },
     "abort": {
       "already_configured": "MinderGas is already configured"
@@ -61,17 +61,22 @@
           "post_time": "Time to upload meter reading (HH:MM)",
           "randomize_post_time": "Use random time within upload window",
           "update_stats": "Update usage statistics",
-          "update_time": "Time to update statistics (HH:MM)"
+          "update_time": "Time to update statistics (HH:MM)",
+          "post_meter_entity_id": "Meter reading sensor entity"
         },
         "data_description": {
           "post_meter_reading": "Enable automatic daily meter reading uploads",
           "post_time": "Time of day to post the meter reading (must be between 00:05 and 01:00)",
           "randomize_post_time": "If enabled, a random time between 00:05 and 01:00 will be chosen each day",
           "update_stats": "Enable automatic updates of yearly usage, forecasts, and degree day statistics",
-          "update_time": "Time of day to fetch the latest statistics (should be after meter reading time)"
+          "update_time": "Time of day to fetch the latest statistics (should be after meter reading time)",
+          "post_meter_entity_id": "The sensor with your cumulative gas meter reading in m³"
         }
       }
+    },
+    "error": {
+      "required": "This field is required when meter reading upload is enabled",
+      "time_out_of_window": "Time must be between 00:05 and 01:00"
     }
   }
 }
-
